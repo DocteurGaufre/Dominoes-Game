@@ -1,6 +1,25 @@
 import cv2
 import numpy as np
 
+def identify_half_pips(pips_coordinates, mid1, mid2):
+    half1_pips = []
+    half2_pips = []
+
+    for pip in pips_coordinates:
+        mid_vector_x = mid2[0] - mid1[0]
+        mid_vector_y = mid2[1] - mid1[1]
+        pip_vector_x = pip[0] - mid1[0]
+        pip_vector_y = pip[1] - mid1[1]
+
+        det = mid_vector_x * pip_vector_y - mid_vector_y * pip_vector_x
+
+        if det > 0:
+            half1_pips.append(pip)
+        else:
+            half2_pips.append(pip)
+
+    return half1_pips, half2_pips
+
 def middle_points(domino_cnt):
     # 1. Extract the bounding rectangle of the domino contour
     rect = cv2.minAreaRect(domino_cnt)
@@ -117,6 +136,7 @@ def detect_dominoes_level1(image_bgr):
 
         pip_contours, pips_mask, _ = extract_pips(norm, cnt)
         mid1, mid2 = middle_points(cnt)
+        half1_pips, half2_pips = identify_half_pips(extract_pips_coordinates(pip_contours), mid1, mid2)
 
         # 4. Recup the four corners of the rectangle
         box = cv2.boxPoints(rect)
@@ -128,6 +148,26 @@ def detect_dominoes_level1(image_bgr):
 
         cv2.line(output, tuple(mid1), tuple(mid2), (0, 0, 255), 2)
         cv2.circle(output, (int(cx), int(cy)), 4, (255, 0, 0), -1)
+
+        cv2.putText(
+            output,
+            f"Half1: {len(half1_pips)}",
+            (int(mid1[0]) - 40, int(mid1[1]) - 10),
+            cv2.FONT_HERSHEY_SIMPLEX,
+            1,
+            (0, 255, 255),
+            1,
+        )
+
+        cv2.putText(
+            output,
+            f"Half2: {len(half2_pips)}",
+            (int(mid2[0]) - 40, int(mid2[1]) - 10),
+            cv2.FONT_HERSHEY_SIMPLEX,
+            1,
+            (0, 255, 255),
+            1,
+        )
 
     cv2.putText(
         output,
