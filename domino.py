@@ -45,6 +45,13 @@ def extract_pips_coordinates(pips_contours):
             pips_coordinates.append((cx, cy))
     return pips_coordinates
 
+def validate_pips(pips_contours, area):
+    valid_pips = []
+    for cnt in pips_contours:
+        pip_area = cv2.contourArea(cnt)
+        if 0.005 * area <= pip_area <= 0.08 * area:
+            valid_pips.append(cnt)
+    return valid_pips
 
 def extract_pips(norm_gray, domino_cnt):
     # 1. Extract the bounding rectangle of the domino contour
@@ -136,7 +143,8 @@ def detect_dominoes_level1(image_bgr):
 
         pip_contours, pips_mask, _ = extract_pips(norm, cnt)
         mid1, mid2 = middle_points(cnt)
-        half1_pips, half2_pips = identify_half_pips(extract_pips_coordinates(pip_contours), mid1, mid2)
+        valid_pips = validate_pips(pip_contours, area)
+        half1_pips, half2_pips = identify_half_pips(extract_pips_coordinates(valid_pips), mid1, mid2)
 
         # 4. Recup the four corners of the rectangle
         box = cv2.boxPoints(rect)
