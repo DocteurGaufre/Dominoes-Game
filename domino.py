@@ -32,6 +32,10 @@ def middle_points(domino_cnt):
         mid1 = ((box[1] + box[2]) / 2).astype(int)
         mid2 = ((box[3] + box[0]) / 2).astype(int)
 
+    # Ensure mid1 is the left point and mid2 is the right point
+    if (mid1[0] > mid2[0]) or (mid1[0] == mid2[0] and mid1[1] > mid2[1]):
+        mid1, mid2 = mid2, mid1
+
     return mid1, mid2
 
 
@@ -49,8 +53,17 @@ def validate_pips(pips_contours, area):
     valid_pips = []
     for cnt in pips_contours:
         pip_area = cv2.contourArea(cnt)
-        if 0.005 * area <= pip_area <= 0.08 * area:
+        if not (0.004 * area <= pip_area <= 0.09 * area):
+            continue
+
+        # Circularity filter
+        perim = cv2.arcLength(cnt, True)
+        if perim == 0:
+            continue
+        circularity = 4 * np.pi * pip_area / (perim ** 2)
+        if circularity >= 0.55:
             valid_pips.append(cnt)
+
     return valid_pips
 
 def extract_pips(norm_gray, domino_cnt):
@@ -59,12 +72,22 @@ def extract_pips(norm_gray, domino_cnt):
     roi_gray = norm_gray[y:y + h, x:x + w]
 
     # 2. Create a mask of the domino contour in the ROI
+    # Convex hull to avoid the white border of the paper
     domino_mask = np.zeros((h, w), dtype=np.uint8)
-    cnt_shifted = domino_cnt - [x, y]  # Shift the contour to the ROI coordinates
-    cv2.drawContours(domino_mask, [cnt_shifted], -1, 255, thickness=cv2.FILLED)
+    hull_shifted = cv2.convexHull(domino_cnt) - [x, y]
+    cv2.drawContours(domino_mask, [hull_shifted], -1, 255, thickness=cv2.FILLED)
 
-    # 4. Binarisation of the ROI to detect pips (dots) on the domino
-    _, pips_binary = cv2.threshold(roi_gray, 150, 255, cv2.THRESH_BINARY)
+    # Erosion to remove the white border of the paper and keep only the domino
+    k_erode = cv2.getStructuringElement(cv2.MORPH_RECT, (3, 3))
+    domino_mask = cv2.erode(domino_mask, k_erode, iterations=1)
+
+    # 3. Check if the domino is a blank [0 | 0] by analyzing the pixel values inside the domino mask
+    domino_pixels = roi_gray[domino_mask == 255]
+    if domino_pixels.size > 0 and (int(domino_pixels.max()) - int(domino_pixels.min())) > 45:
+        _, pips_binary = cv2.threshold(roi_gray, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
+    else:
+        # Domino is a blank, return an empty list of pips
+        pips_binary = np.zeros_like(roi_gray)
 
     # Clean the binary image to remove noise and small artifacts
     k_clean = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3))
@@ -91,9 +114,11 @@ def detect_dominoes_level1(image_bgr):
     # 2. Lighting correction in order to delete shadows
     # Une fermeture avec un noyau plus large que la largeur d'un domino
     # errase the black dominoes et keep only the shadow of the sheet
-    k_bg = max(51, (min(h_img, w_img) // 8) | 1)
+    small_gray = cv2.resize(gray, (w_img // 4, h_img // 4), interpolation=cv2.INTER_AREA)
+    k_bg = max(25, (min(w_img // 4, h_img // 4) // 4) | 1)
     bg_kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k_bg, k_bg))
-    background = cv2.morphologyEx(gray, cv2.MORPH_CLOSE, bg_kernel)
+    small_bg = cv2.morphologyEx(small_gray, cv2.MORPH_CLOSE, bg_kernel)
+    background = cv2.resize(small_bg, (w_img, h_img), interpolation=cv2.INTER_LINEAR)
 
     # Normalisation : the paper becomes white whithout the shadows
     norm = cv2.divide(gray, background, scale=255)
@@ -115,7 +140,7 @@ def detect_dominoes_level1(image_bgr):
         area = cv2.contourArea(cnt)
 
         # Filter 1 : Maximum and minimum area (ignore the dust)
-        if area < 0.005 * img_area or area > 0.5 * img_area:
+        if area < 0.002 * img_area or area > 0.5 * img_area:
             continue
 
         # Create an rectangle around the contour
@@ -130,13 +155,13 @@ def detect_dominoes_level1(image_bgr):
         short_side = min(w, h)
         aspect_ratio = long_side / short_side
 
-        if not (1.7 <= aspect_ratio <= 2.3):
+        if not (1.4 <= aspect_ratio <= 2.3):
             continue
 
         # Filter 3 : Rectitude (the contour fills its bounding rectangle well)
         rect_area = w * h
         extent = area / rect_area
-        if extent < 0.75:
+        if extent < 0.72:
             continue
 
         domino_count += 1
@@ -162,8 +187,8 @@ def detect_dominoes_level1(image_bgr):
             f"Half1: {len(half1_pips)}",
             (int(mid1[0]) - 40, int(mid1[1]) - 10),
             cv2.FONT_HERSHEY_SIMPLEX,
-            1,
-            (0, 255, 255),
+            0.5,
+            (40, 50, 255),
             1,
         )
 
@@ -172,8 +197,8 @@ def detect_dominoes_level1(image_bgr):
             f"Half2: {len(half2_pips)}",
             (int(mid2[0]) - 40, int(mid2[1]) - 10),
             cv2.FONT_HERSHEY_SIMPLEX,
-            1,
-            (0, 255, 255),
+            0.5,
+            (40, 50, 255),
             1,
         )
 
@@ -190,14 +215,27 @@ def detect_dominoes_level1(image_bgr):
     return output, binary
 
 
+cap = cv2.VideoCapture(0)
+ret, frame0 = cap.read()
+
 # --- Image example ---
 img = cv2.imread("dominos.jpg")
 if img is None:
     raise FileNotFoundError("Impossible to load 'dominos.jpg'.")
 
-result, mask = detect_dominoes_level1(img)
+# --- Image from webcam ---
+while True:
+    ret, frame1 = cap.read()
+    if not ret:
+        break
 
-cv2.imshow("Binary maksk", mask)
-cv2.imshow("Detected rectangles", result)
-cv2.waitKey(0)
+    # --- Image from webcam ---
+    result, mask = detect_dominoes_level1(frame1)
+    cv2.imshow("Binary mask", mask)
+    cv2.imshow("Detected dominoes", result)
+
+    if (cv2.waitKey(5) & 0xFF) == 27:
+        break
+
+cap.release()
 cv2.destroyAllWindows()
