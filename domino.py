@@ -136,6 +136,8 @@ def detect_dominoes_level1(image_bgr):
     contours, _ = cv2.findContours(binary, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
     domino_count = 0
 
+    detected_dominoes = []
+
     for cnt in contours:
         area = cv2.contourArea(cnt)
 
@@ -175,44 +177,23 @@ def detect_dominoes_level1(image_bgr):
         box = cv2.boxPoints(rect)
         box_int = np.int32(np.round(box))
 
-        # Draw the rectangle and the pips contours on the output image
-        cv2.drawContours(output, [box_int], 0, (0, 255, 0), 2)
-        cv2.drawContours(output, pip_contours, -1, (255, 255, 0), 2)
+        v1 = len(half1_pips)
+        v2 = len(half2_pips)
+        is_double = v1 == v2
 
-        cv2.line(output, tuple(mid1), tuple(mid2), (0, 0, 255), 2)
-        cv2.circle(output, (int(cx), int(cy)), 4, (255, 0, 0), -1)
+        detected_dominoes.append({
+            "box": box_int,
+            "center": (int(cx), int(cy)),
+            "mid1": mid1,
+            "mid2": mid2,
+            "v1": v1,
+            "v2": v2,
+            "is_double": is_double,
+            "points": v1 + v2,
+            "pips": valid_pips,
+        })
 
-        cv2.putText(
-            output,
-            f"Half1: {len(half1_pips)}",
-            (int(mid1[0]) - 40, int(mid1[1]) - 10),
-            cv2.FONT_HERSHEY_SIMPLEX,
-            0.5,
-            (40, 50, 255),
-            1,
-        )
-
-        cv2.putText(
-            output,
-            f"Half2: {len(half2_pips)}",
-            (int(mid2[0]) - 40, int(mid2[1]) - 10),
-            cv2.FONT_HERSHEY_SIMPLEX,
-            0.5,
-            (40, 50, 255),
-            1,
-        )
-
-    cv2.putText(
-        output,
-        f"Detected dominoes : {domino_count}",
-        (20, 40),
-        cv2.FONT_HERSHEY_SIMPLEX,
-        1.0,
-        (0, 200, 0),
-        2,
-    )
-
-    return output, binary
+    return output, binary, detected_dominoes
 
 
 cap = cv2.VideoCapture(0)
@@ -229,8 +210,37 @@ while True:
     if not ret:
         break
 
-    # --- Image from webcam ---
-    result, mask = detect_dominoes_level1(frame1)
+    result, mask, detected_dominoes = detect_dominoes_level1(frame1)
+
+    for domino in detected_dominoes:
+        box = domino["box"]
+        cv2.drawContours(result, [box], 0, (0, 255, 0), 2)
+        cv2.drawContours(result, domino["pips"], -1, (0, 255, 255), -1)
+        cv2.line(result, tuple(domino["mid1"]), tuple(domino["mid2"]), (0, 0, 255), 2)
+        cv2.circle(result, domino["center"], 4, (255, 0, 0), -1)
+        cv2.putText(
+            result,
+            f"{domino['v1']} | {domino['v2']}",
+            (domino["center"][0] - 30, domino["center"][1] + 10),
+            cv2.FONT_HERSHEY_SIMPLEX,
+            0.7,
+            (255, 255, 255),
+            2,
+        )
+
+    total_dominoes = len(detected_dominoes)
+    toal_points = sum(domino["points"] for domino in detected_dominoes)
+    total_doubles = sum(1 for domino in detected_dominoes if domino["is_double"])
+    cv2.putText(
+        result,
+        f"Total dominoes: {total_dominoes}, Total points: {toal_points}, Total doubles: {total_doubles}",
+        (10, 30),
+        cv2.FONT_HERSHEY_SIMPLEX,
+        0.7,
+        (0, 255, 255),
+        2,
+    )
+
     cv2.imshow("Binary mask", mask)
     cv2.imshow("Detected dominoes", result)
 
