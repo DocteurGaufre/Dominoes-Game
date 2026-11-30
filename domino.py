@@ -1,6 +1,59 @@
 import cv2
 import numpy as np
 
+def middle_points(domino_cnt):
+    # 1. Extract the bounding rectangle of the domino contour
+    rect = cv2.minAreaRect(domino_cnt)
+    box = cv2.boxPoints(rect)
+
+    if np.linalg.norm(box[0] - box[1]) > np.linalg.norm(box[1] - box[2]):
+        mid1 = ((box[0] + box[1]) / 2).astype(int)
+        mid2 = ((box[2] + box[3]) / 2).astype(int)
+    else:
+        mid1 = ((box[1] + box[2]) / 2).astype(int)
+        mid2 = ((box[3] + box[0]) / 2).astype(int)
+
+    return mid1, mid2
+
+
+def extract_pips_coordinates(pips_contours):
+    pips_coordinates = []
+    for cnt in pips_contours:
+        M = cv2.moments(cnt)
+        if M["m00"] != 0:
+            cx = int(M["m10"] / M["m00"])
+            cy = int(M["m01"] / M["m00"])
+            pips_coordinates.append((cx, cy))
+    return pips_coordinates
+
+
+def extract_pips(norm_gray, domino_cnt):
+    # 1. Extract the bounding rectangle of the domino contour
+    x, y, w, h = cv2.boundingRect(domino_cnt)
+    roi_gray = norm_gray[y:y + h, x:x + w]
+
+    # 2. Create a mask of the domino contour in the ROI
+    domino_mask = np.zeros((h, w), dtype=np.uint8)
+    cnt_shifted = domino_cnt - [x, y]  # Shift the contour to the ROI coordinates
+    cv2.drawContours(domino_mask, [cnt_shifted], -1, 255, thickness=cv2.FILLED)
+
+    # 4. Binarisation of the ROI to detect pips (dots) on the domino
+    _, pips_binary = cv2.threshold(roi_gray, 150, 255, cv2.THRESH_BINARY)
+
+    # Clean the binary image to remove noise and small artifacts
+    k_clean = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3))
+    pips_binary = cv2.morphologyEx(pips_binary, cv2.MORPH_OPEN, k_clean)
+
+    # 5. Mask : we keep only the pips inside the domino contour
+    pips_inside = cv2.bitwise_and(pips_binary, domino_mask)
+
+    # 6. Extract contours of the pips inside the domino
+    pip_contours, _ = cv2.findContours(pips_inside, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+
+    # Send the contours back to the original image coordinates
+    pip_contours_global = [c + [x, y] for c in pip_contours]
+    return pip_contours_global, pips_inside, (x, y)
+
 def detect_dominoes_level1(image_bgr):
     output = image_bgr.copy()
     h_img, w_img = image_bgr.shape[:2]
@@ -62,10 +115,19 @@ def detect_dominoes_level1(image_bgr):
 
         domino_count += 1
 
+        pip_contours, pips_mask, _ = extract_pips(norm, cnt)
+        mid1, mid2 = middle_points(cnt)
+
         # 4. Recup the four corners of the rectangle
         box = cv2.boxPoints(rect)
         box_int = np.int32(np.round(box))
+
+        # Draw the rectangle and the pips contours on the output image
         cv2.drawContours(output, [box_int], 0, (0, 255, 0), 2)
+        cv2.drawContours(output, pip_contours, -1, (255, 255, 0), 2)
+
+        cv2.line(output, tuple(mid1), tuple(mid2), (0, 0, 255), 2)
+        cv2.circle(output, (int(cx), int(cy)), 4, (255, 0, 0), -1)
 
     cv2.putText(
         output,
@@ -81,7 +143,7 @@ def detect_dominoes_level1(image_bgr):
 
 
 # --- Image example ---
-img = cv2.imread("images/dominos.jpg")
+img = cv2.imread("dominos.jpg")
 if img is None:
     raise FileNotFoundError("Impossible to load 'dominos.jpg'.")
 
